@@ -512,7 +512,20 @@ function applyReverb(){
   verbFeedback.gain.setTargetAtTime(0.04 + reverbAmt * 0.74, t, 0.10);
 }
 function initAudio() {
-  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  /* iOS Safariでは、ジェスチャ内で生成しても AudioContext が
+     suspended / interrupted のまま始まることがある。生成直後にも
+     必ず resume し、無音バッファを1つ鳴らしてアンロックする。
+     以前は生成後に resume せず、演奏タップでも再開を試みなかったため、
+     一度止まると無音のままになっていた。 */
+  if (AC) {
+    if (master && master.gain.value <= 0) master.gain.value = 0.62;
+    if (AC.state !== 'running') {
+      const pr = AC.resume();
+      unlockAudio();
+      return pr && pr.catch ? pr.catch(() => {}) : Promise.resolve();
+    }
+    return Promise.resolve();
+  }
   AC = new (window.AudioContext || window.webkitAudioContext)();
   const comp = AC.createDynamicsCompressor();
   comp.threshold.value = -20; comp.knee.value = 24; comp.ratio.value = 6;
@@ -533,6 +546,16 @@ function initAudio() {
     const dg = AC.createGain(); dg.gain.value = [0.42, 0.33, 0.25][i];   // 合計1.0: ループゲインは最大でも0.78で発振しない
     verb.connect(d); d.connect(dg); dg.connect(verbGain); dg.connect(lp);
   });
+  const pr = AC.resume();
+  unlockAudio();
+  return pr && pr.catch ? pr.catch(() => {}) : Promise.resolve();
+}
+function unlockAudio() {
+  try {
+    const buf = AC.createBuffer(1, 1, AC.sampleRate);
+    const src = AC.createBufferSource(); src.buffer = buf;
+    src.connect(AC.destination); src.start(0);
+  } catch (e) {}
 }
 const activeVoices = new Set();
 const ATK_CURVE = (() => { const a = new Float32Array(32);
@@ -792,7 +815,7 @@ function ringMove(id, x, y){
   ringGlow = 1; applyReverb();   // ゲインを変えるだけ。計算は走らない
   toast(`${T().verb} ${verbSeconds().toFixed(1)}s`);
 }
-cv.addEventListener('pointerdown', e => { e.preventDefault(); cv.setPointerCapture(e.pointerId);
+cv.addEventListener('pointerdown', e => { e.preventDefault(); initAudio(); cv.setPointerCapture(e.pointerId);
   if (typeof demoPlaying !== 'undefined' && demoPlaying !== null) stopDemo();  // 触れたらデモを止めて演奏へ
   if (inRing(e.clientX, e.clientY)) ringDown(e.pointerId, e.clientX, e.clientY);
   else touchDown(e.pointerId, e.clientX, e.clientY); });
@@ -1014,12 +1037,15 @@ document.getElementById('btnLang').addEventListener('click', () => {
   lang = lang === 'ja' ? 'en' : 'ja'; applyLang(); arpeggio();
 });
 function arpeggio(){
-  initAudio();
+  /* resume が済んでから鳴らす（止まったまま予約すると無音になる）。
+     応答が無い端末でも固まらないよう、最大400msで先へ進む。 */
+  Promise.race([initAudio(), new Promise(r => setTimeout(r, 400))]).then(() => {
   [[0,4],[2,4],[4,4],[0,5]].forEach(([deg, oct], i) => {
     setTimeout(() => { const p = M.posForNote(deg, oct);
       touchDown('arp' + i, cx + p.dx * R, cy + p.dy * R);
       setTimeout(() => touchUp('arp' + i), oct === 5 ? 1100 : 620);
     }, i * 190);
+  });
   });
 }
 let started = false;
