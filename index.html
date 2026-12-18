@@ -19,8 +19,8 @@
     font-family:"Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;user-select:none;-webkit-user-select:none}
   #cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
   #noteName{position:fixed;top:max(18px,env(safe-area-inset-top));left:0;right:0;text-align:center;
-    font-size:44px;font-weight:800;letter-spacing:.08em;text-shadow:0 0 24px rgba(255,255,255,.65);
-    pointer-events:none;opacity:0;transition:opacity .25s}
+    font-size:44px;font-weight:800;letter-spacing:.08em;text-shadow:0 0 12px rgba(255,255,255,.55);
+    pointer-events:none;opacity:0;transition:opacity .15s}
   #noteName small{font-size:18px;opacity:.75;margin-left:6px}
   /* デモの機能キャプション（場面ごとに表示） */
   #demoCaption{position:fixed;top:calc(max(18px,env(safe-area-inset-top)) + 64px);left:50%;
@@ -294,7 +294,7 @@ function mulberry32(seed){ return function(){ seed |= 0; seed = seed + 0x6D2B79F
   return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function makeFbm(seed){
   const rnd = mulberry32(seed), grids = [];
-  for (let o = 0; o < 6; o++){ const n = 3 << o, g = new Float32Array((n + 1) * (n + 1));
+  for (let o = 0; o < 5; o++){ const n = 3 << o, g = new Float32Array((n + 1) * (n + 1));
     for (let i = 0; i < g.length; i++) g[i] = rnd(); grids.push({ n, g }); }
   const sample = (gr, x, y) => { const n = gr.n;
     const xi = Math.max(0, Math.min(n - 1, Math.floor(x))), yi = Math.max(0, Math.min(n - 1, Math.floor(y)));
@@ -304,7 +304,7 @@ function makeFbm(seed){
     const a = g[yi * s + xi], b = g[yi * s + xi + 1], c = g[(yi + 1) * s + xi], d = g[(yi + 1) * s + xi + 1];
     return a + (b - a) * xf + (c - a) * yf + (a - b - c + d) * xf * yf; };
   return (x, y) => { let amp = 1, tot = 0, sum = 0;
-    for (let o = 0; o < 6; o++){ const f = grids[o].n;
+    for (let o = 0; o < grids.length; o++){ const f = grids[o].n;
       sum += amp * sample(grids[o], (x * 0.5 + 0.5) * f, (y * 0.5 + 0.5) * f);
       tot += amp; amp *= 0.55; }
     return sum / tot; };
@@ -383,7 +383,7 @@ function renderSphere(){
       const wy = dy + (f2(dx * 0.72, dy * 0.72) - 0.5) * 0.55;
       const nCloud = f3(wx * 0.82, wy * 0.82);
       const nFine = f4(wx * 0.95, wy * 0.95);
-      const nEdge = f2(dx * 0.8, dy * 0.8);
+      const nEdge = nCloud;   // 追加のfbm呼び出しを避け雲の濃淡を流用（生成を軽く）
       const nDust = f1(wx * 0.62, wy * 0.62);
       // 渦: 中心ほど色が巻く（外周の色位置＝音階位置はほぼ保つ）
       const swirlTurns = 0.10 * Math.exp(-r * 1.6) + (nCloud - 0.5) * 0.05;
@@ -420,7 +420,7 @@ function renderSphere(){
       d[i + 1] = Math.min(255, Math.max(0, gg * 255 + dit * 2.4));
       d[i + 2] = Math.min(255, Math.max(0, bb * 255 + dit * 2.4)); d[i + 3] = 255;
       // 雲レイヤー（ゆっくり揺らして生きたガスにする）
-      const cn = f4(wx * 0.9, wy * 0.9);
+      const cn = nFine;   // 雲レイヤーも流用（fbm再計算を避ける）
       const ca = sstep(0.45, 0.9, cn) * envelope * 0.5;
       cd[i] = Math.min(255, Math.max(0, (col[0] / 255 * ca + 0.04 * ca) * 255 + dit * 1.8));
       cd[i + 1] = Math.min(255, Math.max(0, (col[1] / 255 * ca + 0.04 * ca) * 255 + dit * 1.8));
@@ -432,11 +432,16 @@ function renderSphere(){
   cctx.putImageData(cimg, 0, 0);
   sphereImg = off; cloudImg = coff;
 }
+let resizePending = false;
 function resize() {
   const nw = window.innerWidth, nh = window.innerHeight;
+  if (typeof touches !== 'undefined' && (touches.size || ringTouches.size)) {
+    resizePending = true; return;   // 演奏中に球体を再生成して固めない（指を離してから）
+  }
+  resizePending = false;
   /* iPhoneではタッチ中にツールバーで高さだけが少し変わることがある。
      そのたび星雲・球体を再生成すると数百ms固まるので、小さな高さ変化は無視 */
-  if (sceneImg && nw === W && Math.abs(nh - H) < 140) return;
+  if (sceneImg && Math.abs(nw - W) <= 2 && Math.abs(nh - H) < 140) return;
   DPR = Math.min(1.0, window.devicePixelRatio || 1);   // 全画面描画を最優先で軽く（ガスは柔らかいので見た目への影響は小さい）  // 全面描画負荷を抑える
   W = nw; H = nh;
   cv.width = W * DPR; cv.height = H * DPR;
@@ -495,21 +500,24 @@ window.addEventListener('resize', () => {   // 星雲・ガスの再描画は重
 /* ---------- 音声 ---------- */
 let AC = null, master = null, verb = null, verbGain = null, verbFeedback = null;
 let reverbAmt = 0.45;
-function verbSeconds(){ return 0.6 + reverbAmt * 3.4; }   // 表示用の目安
+function verbSeconds(){ return 0.3 + reverbAmt * 1.1; }   // 実尾（T60近似）に合わせた表示   // 表示用の目安
 /* 残響は畳み込み（コンボルバ）を使わない。
    インパルスの再生成も、数万サンプルの畳み込み演算も演奏中ずっと重い。
    代わりに、長さの違う3本のディレイ＋フィードバックで響きを作る。
    リングを回す時はフィードバック量と残響ゲインを変えるだけで、
    計算もバッファ差し替えも一切走らない。 */
-let lastVerbGainAt = 0;
+let lastVerbGainAt = 0, verbTimer = null;
 function applyReverb(){
   if (!AC || !verbGain) return;
   const nowMs = performance.now();
-  if (nowMs - lastVerbGainAt < 60) return;   // AudioParamイベントを積み上げない
+  if (nowMs - lastVerbGainAt < 60) {   // 間引いても最後の値は必ず反映する
+    if (!verbTimer) verbTimer = setTimeout(() => { verbTimer = null; lastVerbGainAt = 0; applyReverb(); }, 65);
+    return;
+  }
   lastVerbGainAt = nowMs;
   const t = AC.currentTime;
-  verbGain.gain.setTargetAtTime(0.04 + reverbAmt * 0.42, t, 0.08);
-  verbFeedback.gain.setTargetAtTime(0.04 + reverbAmt * 0.74, t, 0.10);
+  verbGain.gain.setTargetAtTime(0.03 + reverbAmt * 0.30, t, 0.08);
+  verbFeedback.gain.setTargetAtTime(0.03 + reverbAmt * 0.52, t, 0.10);   // 最大0.55: ループ増幅を抑え割れを防ぐ
 }
 function initAudio() {
   /* iOS Safariでは、ジェスチャ内で生成しても AudioContext が
@@ -518,7 +526,7 @@ function initAudio() {
      以前は生成後に resume せず、演奏タップでも再開を試みなかったため、
      一度止まると無音のままになっていた。 */
   if (AC) {
-    if (master && master.gain.value <= 0) master.gain.value = 0.62;
+    if (master && master.gain.value <= 0) master.gain.value = 0.55;
     if (AC.state !== 'running') {
       const pr = AC.resume();
       unlockAudio();
@@ -528,18 +536,20 @@ function initAudio() {
   }
   AC = new (window.AudioContext || window.webkitAudioContext)();
   const comp = AC.createDynamicsCompressor();
-  comp.threshold.value = -20; comp.knee.value = 24; comp.ratio.value = 6;
-  comp.attack.value = 0.012; comp.release.value = 0.30;
+  /* 閾値-20dBだと常時圧縮がかかり、音量がドキドキ脈打って割れて聞こえる。
+     ピークだけを止めるリミッター寄りにし、通常演奏ではほぼ素通しにする。 */
+  comp.threshold.value = -12; comp.knee.value = 12; comp.ratio.value = 12;
+  comp.attack.value = 0.004; comp.release.value = 0.18;
   comp.connect(AC.destination);
-  master = AC.createGain(); master.gain.value = 0.62; master.connect(comp);
+  master = AC.createGain(); master.gain.value = 0.55; master.connect(comp);
   /* 残響: 入力 -> 3本のディレイ -> ローパス -> フィードバックで入力へ戻す。
      ディレイ時間が互いに割り切れない長さなので、エコーではなく
      拡散した響きに聞こえる。 */
   verb = AC.createGain(); verb.gain.value = 1;
-  verbGain = AC.createGain(); verbGain.gain.value = 0.04 + reverbAmt * 0.42;
+  verbGain = AC.createGain(); verbGain.gain.value = 0.03 + reverbAmt * 0.30;
   verbGain.connect(master);
   const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
-  verbFeedback = AC.createGain(); verbFeedback.gain.value = 0.04 + reverbAmt * 0.74;
+  verbFeedback = AC.createGain(); verbFeedback.gain.value = 0.03 + reverbAmt * 0.52;
   lp.connect(verbFeedback); verbFeedback.connect(verb);
   [0.071, 0.113, 0.167].forEach((sec, i) => {
     const d = AC.createDelay(0.25); d.delayTime.value = sec;
@@ -559,38 +569,45 @@ function unlockAudio() {
 }
 const activeVoices = new Set();
 const ATK_CURVE = (() => { const a = new Float32Array(32);
-  for (let i = 0; i < 32; i++) a[i] = 0.34 * (0.5 - 0.5 * Math.cos(Math.PI * i / 31));
+  for (let i = 0; i < 32; i++) a[i] = 0.32 * (0.5 - 0.5 * Math.cos(Math.PI * i / 31));
   return a; })();
-const MAX_VOICES = 8;    // 同時ボイスを少し減らして軽く   // 残響最大でも新規ノートが確実に鳴るよう上限を設ける
+const MAX_VOICES = 6;    // 残響の尾まで含めた同時ボイス上限（積み上がりの割れ・負荷を抑える）
 function makeVoice(freq, pan, opts) {
   opts = opts || {};
+  /* 同じ音を連打した時、前の尾と重なって膨らまないよう旧ボイスを早めに引く */
+  const heldVoices = new Set([...touches.values()].map(t => t.voice));
+  [...activeVoices].forEach(v => { if (!heldVoices.has(v) && v.freq && Math.abs(v.freq / freq - 1) < 0.01) v.stop(true); });
   while (activeVoices.size >= MAX_VOICES) {
-    const oldest = activeVoices.values().next().value;
+    /* 押さえている指のボイスは切らない（切ると置き直すまで無音になる） */
+    const oldest = [...activeVoices].find(v => !heldVoices.has(v));
+    if (!oldest) break;
     activeVoices.delete(oldest); oldest.forceStop();
   }
   const t = AC.currentTime;
-  const levelGain = AC.createGain();   // 白の土台を静かにする等の音量調整用
-  levelGain.gain.value = opts.level != null ? opts.level : 1;
+  /* 低い音はスマホのスピーカーで割れやすいので少しだけ抑える */
+  const levelFor = f => (opts.level != null ? opts.level : 1) * (f < 160 ? 0.78 : f < 220 ? 0.88 : 1);
+  let level = levelFor(freq);
   const g = AC.createGain(); g.gain.setValueAtTime(0, t);
   /* アタックは余弦カーブで滑らかに（急峻な立ち上がりはカチッと聞こえる）。
      ピークも下げ、和音・マルチタップの重なりで割れないように。 */
-  g.gain.setValueCurveAtTime(ATK_CURVE, t, 0.035);
-  g.gain.setTargetAtTime(0.17, t + 0.035, 0.16); // 触れている間は持続
-  g.connect(levelGain);
+  const atk = new Float32Array(ATK_CURVE.length);
+  for (let i = 0; i < atk.length; i++) atk[i] = ATK_CURVE[i] * level;
+  g.gain.setValueCurveAtTime(atk, t, 0.022);   // 立ち上がりを速くし、タッチの反応を良く
+  g.gain.setTargetAtTime(0.17 * level, t + 0.022, 0.16); // 触れている間は持続
   const dry = AC.createGain(); dry.gain.value = 0.75;
-  let dryOut = dry;
-  if (AC.createStereoPanner) { const pn = AC.createStereoPanner();
+  let dryOut = dry, panNode = null;
+  if (AC.createStereoPanner) { const pn = AC.createStereoPanner(); panNode = pn;
     pn.pan.value = Math.max(-0.7, Math.min(0.7, pan || 0));
     dry.connect(pn); dryOut = pn; }
-  const verbSend = AC.createGain(); verbSend.gain.value = opts.harmony ? 1.35 : 1;
-  levelGain.connect(dry); dryOut.connect(master);
-  levelGain.connect(verbSend); verbSend.connect(verb);
-  const harmGain = AC.createGain(); harmGain.gain.value = opts.harmony ? 0.30 : 0;
-  harmGain.connect(g);
+  const verbSend = AC.createGain(); verbSend.gain.value = opts.harmony ? 1.1 : 1;
+  g.connect(dry); dryOut.connect(master);
+  g.connect(verbSend); verbSend.connect(verb);
+  let harmGain = null;   // 和音モードの時だけ作る（ノード削減）
   const harmOscs = [];
   let harmBuilt = false, curFreq = freq;
   function buildHarmony(){   // 和音用オシレータは和音モード時だけ作る（ノード削減）
     if (harmBuilt) return; harmBuilt = true;
+    harmGain = AC.createGain(); harmGain.gain.value = 0.24; harmGain.connect(g);
     const tt = AC.currentTime;
     M.chordRatios().forEach((ratio, i) => {
       const o = AC.createOscillator(); o.type = 'sine'; o.frequency.value = curFreq * ratio;
@@ -600,21 +617,30 @@ function makeVoice(freq, pan, opts) {
   }
   if (opts.harmony) buildHarmony();
   const oscs = [];
-  [[1, 1, 'sine'], [2, 0.32, 'sine'], [3.01, 0.10, 'triangle']].forEach(([mul, amp, type]) => {
+  [[1, 1, 'sine'], [2, 0.28, 'sine'], [3.01, 0.07, 'triangle']].forEach(([mul, amp, type]) => {
     const o = AC.createOscillator(); o.type = type; o.frequency.value = freq * mul;
-    const og = AC.createGain(); og.gain.value = amp;
-    o.connect(og); og.connect(g); o.start(t); oscs.push({ o, mul, og });
+    let og = null;
+    if (amp === 1) o.connect(g);   // 基音はゲインを挟まない（ノード削減）
+    else { og = AC.createGain(); og.gain.value = amp; o.connect(og); og.connect(g); }
+    o.start(t); oscs.push({ o, mul, og });
   });
   const voice = {
+    freq,
     /* なぞって音が変わる時はボイスを作り直さず周波数だけ滑らかに変える。
        回転演奏で毎秒何十個もオシレータを作るのが固まりの大きな要因だった。 */
-    setFreq(freq) { curFreq = freq; const tt = AC.currentTime;
-      oscs.forEach(({ o, mul }) => o.frequency.setTargetAtTime(freq * mul, tt, 0.03));
-      harmOscs.forEach(({ o, ratio }) => o.frequency.setTargetAtTime(freq * ratio, tt, 0.03)); },
+    setFreq(freq) { curFreq = freq; voice.freq = freq; const tt = AC.currentTime;
+      const nl = levelFor(freq);
+      if (nl !== level && tt - t > 0.05 && !voice._stopped) { level = nl;
+        g.gain.setTargetAtTime(0.17 * level, tt, 0.10); }   // なぞり先の音域でも低音抑制を効かせる
+      oscs.forEach(({ o, mul }) => o.frequency.setTargetAtTime(freq * mul, tt, 0.012));
+      harmOscs.forEach(({ o, ratio }) => o.frequency.setTargetAtTime(freq * ratio, tt, 0.012)); },
+    setPan(x) { if (!panNode) return;
+      const v = Math.max(-0.7, Math.min(0.7, x || 0));
+      if (Math.abs(v - (voice._pan ?? 99)) < 0.03) return;   // イベント連打を避ける
+      voice._pan = v; panNode.pan.setTargetAtTime(v, AC.currentTime, 0.05); },
     setHarmony(on) { if (on) buildHarmony(); const tt = AC.currentTime;
-      harmGain.gain.setTargetAtTime(on ? 0.30 : 0, tt, 0.12);
-      verbSend.gain.setTargetAtTime(on ? 1.35 : 1, tt, 0.15); },
-    setLevel(v) { levelGain.gain.setTargetAtTime(v, AC.currentTime, 0.10); },
+      if (harmGain) harmGain.gain.setTargetAtTime(on ? 0.24 : 0, tt, 0.12);
+      verbSend.gain.setTargetAtTime(on ? 1.1 : 1, tt, 0.15); },
     stop(fast) { if (voice._stopped) return; voice._stopped = true; const tt = AC.currentTime;
       const rel = fast ? 0.045 : (whiteMode ? 0.55 : 0.18) + reverbAmt * 0.5;
       /* cancelScheduledValues だけだと現在値が前のイベント値へ飛んで
@@ -625,20 +651,20 @@ function makeVoice(freq, pan, opts) {
       g.gain.setTargetAtTime(0.0001, tt, rel);
       /* 音の切り替え（fast）では旧ボイスを早く片付ける。長く残すと
          activeVoices が上限を超え続け、強制停止の連打で固まる */
-      const tail = fast ? 0.18 : rel * 4 + 0.6;
+      const tail = fast ? 0.18 : rel * 3 + 0.4;   // 尾を長く残しすぎない（ボイス積み上がり防止）
       oscs.concat(harmOscs).forEach(({ o }) => { try { o.stop(tt + tail); } catch (e) {} });
       setTimeout(() => { activeVoices.delete(voice); cleanup(); }, (tail + 0.1) * 1000); },
     forceStop() { if (voice._stopped) return; voice._stopped = true; const tt = AC.currentTime;
       if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(tt);
       else { const v = g.gain.value; g.gain.cancelScheduledValues(tt);
              g.gain.setValueAtTime(v, tt); }
-      g.gain.setTargetAtTime(0.0001, tt, 0.04);
-      oscs.concat(harmOscs).forEach(({ o }) => { try { o.stop(tt + 0.25); } catch (e) {} });
+      g.gain.setTargetAtTime(0.0001, tt, 0.07);   // 強制停止も急に切らずクリックを避ける
+      oscs.concat(harmOscs).forEach(({ o }) => { try { o.stop(tt + 0.35); } catch (e) {} });
       setTimeout(cleanup, 450); }
   };
   function cleanup(){
-    try { g.disconnect(); levelGain.disconnect(); dry.disconnect(); verbSend.disconnect();
-      harmGain.disconnect();
+    try { g.disconnect(); dry.disconnect(); verbSend.disconnect();
+      if (harmGain) harmGain.disconnect();
       oscs.concat(harmOscs).forEach(({ o, og }) => { o.disconnect(); if (og) og.disconnect(); });
     } catch (e) {}
   }
@@ -649,7 +675,7 @@ function makeVoice(freq, pan, opts) {
 /* ---------- 演奏状態 ---------- */
 const touches = new Map();   // id -> {x,y,dx,dy,voice,noteKey,color,deg}
 const ripples = [], particles = [], sparkles = [], flares = [];
-const FX_CAPS = { particles: 40, ripples: 8, sparkles: 5, flares: 3 };
+const FX_CAPS = { particles: 30, ripples: 6, sparkles: 3, flares: 2 };
 function capFx(){
   if (particles.length > FX_CAPS.particles) particles.splice(0, particles.length - FX_CAPS.particles);
   if (ripples.length > FX_CAPS.ripples) ripples.splice(0, ripples.length - FX_CAPS.ripples);
@@ -693,9 +719,9 @@ function spawnFx(x, y, dx, dy, big) {
   const col = colorCss(dx, dy, 1);
   ripples.push({ x, y, r: 6, a: 0.9, col });
   ripples.push({ x, y, r: 2, a: 0.7, col, slow: true });
-  sparkles.push({ x, y, size: big ? R * 0.55 : R * 0.30, life: 1, col, rot: Math.random() * Math.PI });
-  flares.push({ x, y, life: 1, col, big });   // レンズフレア（実写風）
-  const n = big ? 8 : 3;
+  sparkles.push({ x, y, size: big ? R * 0.45 : R * 0.24, life: 1, col, rot: Math.random() * Math.PI });
+  if (big) flares.push({ x, y, life: 1, col, big });   // 大きなフレアは白・開始時だけ（なぞり中は出さない）
+  const n = big ? 6 : 2;
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2, sp = 0.4 + Math.random() * (big ? 3.0 : 1.7);
     particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.6,
@@ -714,7 +740,7 @@ function updateWhiteMode() {
   /* 和音の切替は状態が変わった時だけ。移動イベントごとに呼ぶと
      AudioParam の自動化イベントが積み上がって音声処理が重くなる */
   if (on !== wasOn) touches.forEach(t => { if (!t.voice || t.white) return;
-    t.voice.setHarmony(on); t.voice.setLevel(1); });
+    t.voice.setHarmony(on); });
   if (on && !wasOn) spawnFx(cx, cy, 0, 0, true);
   if (on) {
     const other = list.find(t => !t.white);
@@ -728,8 +754,10 @@ function noteAt(dx, dy) { return M.noteSnap(dx, dy); }   // 音階吸着のみ
 const MAX_TOUCHES = 4;   // 同時タップ上限（白＋3音まで）。少し減らして描画・音声を軽く
 function touchDown(id, x, y) {
   if (!touches.has(id) && touches.size >= MAX_TOUCHES) return;
-  const dx = (x - cx) / R, dy = (y - cy) / R;
-  if (Math.hypot(dx, dy) > 1) return;
+  let dx = (x - cx) / R, dy = (y - cy) / R;
+  const rr0 = Math.hypot(dx, dy);
+  if (rr0 > 1.04) return;
+  if (rr0 > 1) { dx *= 0.99 / rr0; dy *= 0.99 / rr0; x = cx + dx * R; y = cy + dy * R; }   // 縁の死角をなくす
   const note = noteAt(dx, dy);
   /* 白は無音: ボイスを作らない。表示の切替は updateWhiteMode が行う */
   const voice = (AC && !note.white)
@@ -749,17 +777,24 @@ function touchMove(id, x, y) {
   const r = Math.hypot(dx, dy);
   if (r > 1) { dx /= r; dy /= r; x = cx + dx * R; y = cy + dy * R; }
   t.x = x; t.y = y; t.dx = dx; t.dy = dy;
-  const note = noteAt(dx, dy);
+  if (t.voice && t.voice._stopped) t.voice = null;   // 切られたボイスは作り直せるように
+  if (t.voice) t.voice.setPan(dx);
+  let note = noteAt(dx, dy);
+  /* 白の境界で震えて和音モードが高速ON/OFFしないようヒステリシス */
+  if (t.white && !note.white && r <= 0.29) note = { ...note, white: true, freq: 0 };
+  else if (!t.white && note.white && r >= 0.23) note = noteAt(dx * 1.25, dy * 1.25);
   const key = note.semi + '/' + note.octave + '/' + (note.white ? 'w' : '');
   t.white = !!note.white; t.semi = note.semi; t.degree = note.degree; t.octave = note.octave;
+  if (!t.voice && !note.white && key === t.key && AC)
+    t.voice = makeVoice(note.freq, dx, { harmony: whiteMode });   // 切られていたら同じ音でも復活
   if (key !== t.key) {
     t.key = key; t.baseFreq = note.white ? 0 : note.freq;
     if (!note.white) showNote(note.semi, note.octave, whiteMode);
     /* 音が変わったら弾き直す（和音も追従）。ただし高速で回した時に
-       毎フレーム音を作り直すと固まるので、再発火は指ごとに最短90ms間隔にし、
+       毎フレーム音を作り直すと固まるので、再発火は指ごとに最短45ms間隔にし、
        その間の音は保留して描画ループで鳴らす。 */
     const nowMs = performance.now();
-    if (nowMs - (t.lastNoteAt || 0) >= 90) {
+    if (nowMs - (t.lastNoteAt || 0) >= 45) {
       t.lastNoteAt = nowMs; t.pendingNote = null;
       if (t.voice && !note.white) t.voice.setFreq(note.freq);   // 再利用（作り直さない）
       else { if (t.voice) t.voice.stop(true);
@@ -787,7 +822,7 @@ function touchUp(id) {
 /* 保留した音（高速回転時の再発火間引き分）を描画ループで鳴らす */
 function servicePendingNotes(now){
   touches.forEach(t => {
-    if (!t.pendingNote || now - (t.lastNoteAt || 0) < 90) return;
+    if (!t.pendingNote || now - (t.lastNoteAt || 0) < 45) return;
     const p = t.pendingNote; t.pendingNote = null; t.lastNoteAt = now;
     if (t.voice && !p.white && p.freq) t.voice.setFreq(p.freq);
     else { if (t.voice) t.voice.stop(true);
@@ -815,7 +850,8 @@ function ringMove(id, x, y){
   ringGlow = 1; applyReverb();   // ゲインを変えるだけ。計算は走らない
   toast(`${T().verb} ${verbSeconds().toFixed(1)}s`);
 }
-cv.addEventListener('pointerdown', e => { e.preventDefault(); initAudio(); cv.setPointerCapture(e.pointerId);
+cv.addEventListener('pointerdown', e => { e.preventDefault(); initAudio(); lastDrawAt = 0;
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}   // 失敗しても演奏を止めない
   if (typeof demoPlaying !== 'undefined' && demoPlaying !== null) stopDemo();  // 触れたらデモを止めて演奏へ
   if (inRing(e.clientX, e.clientY)) ringDown(e.pointerId, e.clientX, e.clientY);
   else touchDown(e.pointerId, e.clientX, e.clientY); });
@@ -835,8 +871,28 @@ function flushPendingMoves(){
 cv.addEventListener('pointermove', e => { e.preventDefault();
   pendingMoves.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
 ['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, e => {
+  const p = pendingMoves.get(e.pointerId);   // 最後の位置を取りこぼさない
   pendingMoves.delete(e.pointerId);
-  ringTouches.delete(e.pointerId); touchUp(e.pointerId); }));
+  if (p && touches.has(e.pointerId)) touchMove(e.pointerId, p.x, p.y);
+  ringTouches.delete(e.pointerId); touchUp(e.pointerId);
+  if (resizePending && !touches.size && !ringTouches.size) resize(); }));
+
+/* OSジェスチャ・着信・タブ切替で指が残って鳴り続けないよう掃除する */
+function clearAllTouches(){
+  [...touches.keys()].forEach(id => touchUp(id));
+  ringTouches.clear(); pendingMoves.clear();
+  if (resizePending) resize();
+}
+window.addEventListener('blur', () => { if (demoPlaying !== null) stopDemo(); clearAllTouches(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (demoPlaying !== null) stopDemo(); clearAllTouches(); }
+  else if (AC && AC.state !== 'running') initAudio();
+});
+cv.addEventListener('lostpointercapture', e => {
+  ringTouches.delete(e.pointerId);
+  if (touches.has(e.pointerId)) touchUp(e.pointerId);
+  if (resizePending && !touches.size && !ringTouches.size) resize();
+});
 
 /* ---------- 機能紹介デモ（1曲・約30秒） ----------
    演奏しながら、その場面の機能キャプションを表示して
@@ -975,6 +1031,7 @@ function stopDemo() {
     applyReverb(); demoSaved = null;
   }
   renderDemoList();
+  if (resizePending && !touches.size && !ringTouches.size) resize();
 }
 function startDemo(i) {
   initAudio();
@@ -1007,7 +1064,7 @@ function startDemo(i) {
       applyReverb();
     }
     if (now >= song.durationMs) stopDemo();
-  }, 50);
+  }, 25);   // イベントの遅れ・固まりを減らす
 }
 const demoPanel = document.getElementById('demoPanel');
 document.getElementById('btnDemo').addEventListener('click', () => {
@@ -1084,25 +1141,34 @@ function drawGlow(x, y, r, color, alpha, ring){
   ctx.globalAlpha = 1;
 }
 /* 適応品質: フレームが重い端末では装飾を段階的に落として固まりを防ぐ */
-let frameEma = 20, qualityLevel = 1, qualityTimer = 0, frameCount = 0, lastFrameAt = 0;  // 初期は控えめ
-function adaptQuality(now){
-  if (lastFrameAt) {
-    const dt = Math.min(100, now - lastFrameAt);
-    frameEma = frameEma * 0.85 + dt * 0.15;
-    if (++qualityTimer > 30) {
-      qualityTimer = 0;
-      if (frameEma > 30) qualityLevel = 2;
-      else if (frameEma > 21 && qualityLevel < 1) qualityLevel = 1;
-      else if (frameEma < 15 && qualityLevel > 0 && frameCount > 600) qualityLevel--;
-    }
+let workEma = 8, dtEma = 16.7, qualityLevel = 1, qualityTimer = 0, frameCount = 0, lastDrawAt = 0;  // 初期は控えめ
+/* フレーム間隔ではなく描画そのものの所要時間で判定する。
+   間隔で見ると120Hz端末で「余裕あり」と誤判定し、装飾を増やして
+   120fpsで描き続ける＝重くなる、という逆転が起きていた。 */
+function adaptQuality(workMs, idle){
+  if (idle) return;   // 無操作の間引き間隔(32ms)で品質を落とさない
+  workEma = workEma * 0.85 + Math.min(50, workMs) * 0.15;
+  if (++qualityTimer > 30) {
+    qualityTimer = 0;
+    if (workEma > 13 || dtEma > 22) qualityLevel = 2;
+    else if (workEma > 8.5 || dtEma > 19) qualityLevel = Math.max(qualityLevel, 1);
+    else if (workEma < 5 && dtEma < 17.5 && qualityLevel > 0 && frameCount > 300) qualityLevel--;
+    else if (workEma < 8.5 && dtEma < 19 && qualityLevel > 1) qualityLevel--;   // 中間帯でも戻れる
   }
-  lastFrameAt = now; frameCount++;
+  frameCount++;
 }
 function draw() {
-  if (!started) { requestAnimationFrame(draw); return; }   // タイトル表示中は描かない
+  requestAnimationFrame(draw);
+  if (!started) return;   // タイトル表示中は描かない
   const now = performance.now();
-  flushPendingMoves();   // 集約した移動イベントをフレームに1回だけ処理
-  adaptQuality(now);
+  flushPendingMoves();   // 音の反応は描画より先に（120Hzでも毎回処理）
+  servicePendingNotes(now);
+  const idle = !touches.size && !particles.length && !ripples.length &&
+               !sparkles.length && !flares.length && demoPlaying === null;
+  if (now - lastDrawAt < (idle ? 32 : 12)) return;   // 無操作時は30fps、演奏中も約60fpsまで
+  if (lastDrawAt && !idle) dtEma = dtEma * 0.85 + Math.min(100, now - lastDrawAt) * 0.15;
+  lastDrawAt = now;
+  const workT0 = performance.now();
   // 背景: 星雲空間の事前描画（実写寄り）＋瞬く星の重ね描き
   if (sceneImg) ctx.drawImage(sceneImg, 0, 0, W, H);
   else { ctx.fillStyle = '#070812'; ctx.fillRect(0, 0, W, H); }
@@ -1131,7 +1197,7 @@ function draw() {
   if (qualityLevel === 0 && glowColor && glowAlpha > 0.01)
     drawGlow(cx, cy, R * 1.45, glowColor, glowAlpha * 0.5);
   // 後光は焼き込み済み。白モードの脈動だけ小さく重ねる
-  if (whiteMode)
+  if (whiteMode && qualityLevel < 2)
     drawGlow(cx, cy, R * 1.18, 'rgba(255,255,255,1)', 0.30 + 0.08 * Math.sin(now / 220), true);
   ringGlow *= 0.96;
   const ringR = R * 1.19;
@@ -1160,7 +1226,7 @@ function draw() {
   const coreR = R * (0.20 + 0.018 * Math.sin(now / 1800) + (whiteMode ? 0.08 : 0));
   drawGlow(cx, cy, coreR, 'rgba(255,252,240,1)', whiteMode ? 0.85 : 0.38);
   ctx.globalCompositeOperation = 'source-over';
-  if (whiteMode)   // 白モード: 球体全体が白く輝く
+  if (whiteMode && qualityLevel < 2)   // 白モード: 球体全体が白く輝く
     drawGlow(cx, cy, R * 0.55, 'rgba(255,255,255,1)', 0.40 + 0.10 * Math.sin(now / 200));
   // 帯・区切りのガイド（グリッド表示ONのときだけ）
   if (showGrid) {
@@ -1266,12 +1332,11 @@ function draw() {
   // 触点の光（加算合成＋同色透明へ抜けるので周りが黒くならない）
   ctx.globalCompositeOperation = 'lighter';
   touches.forEach(t => {
-    drawGlow(t.x, t.y, R * 0.18, colorCss(t.dx, t.dy, 1), 0.62);
-    drawGlow(t.x, t.y, R * 0.13, 'rgba(255,255,255,1)', 0.95);
+    drawGlow(t.x, t.y, R * 0.15, colorCss(t.dx, t.dy, 1), 0.55);
+    drawGlow(t.x, t.y, R * 0.11, 'rgba(255,255,255,1)', 0.85);
   });
   ctx.globalCompositeOperation = 'source-over';
-  servicePendingNotes(now);   // 高速回転時の保留音
-  requestAnimationFrame(draw);
+  adaptQuality(performance.now() - workT0, idle);
 }
 resize();
 draw();
